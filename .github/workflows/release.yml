@@ -1,0 +1,157 @@
+name: Release APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Verify signing secrets
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          missing=()
+          [ -z "$KEYSTORE_BASE64" ] && missing+=("KEYSTORE_BASE64")
+          [ -z "$KEYSTORE_PASSWORD" ] && missing+=("KEYSTORE_PASSWORD")
+          [ -z "$KEY_ALIAS" ] && missing+=("KEY_ALIAS")
+          [ -z "$KEY_PASSWORD" ] && missing+=("KEY_PASSWORD")
+          if [ "${#missing[@]}" -ne 0 ]; then
+            echo "::error::Missing required GitHub Secrets: ${missing[*]}. Update the secret names in .github/workflows/release.yml if your repository uses different names."
+            exit 1
+          fi
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Ensure Gradle wrapper is executable
+        run: chmod +x gradlew
+
+      - name: Ensure placeholder debug keystore for Gradle configuration
+        run: |
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+            echo "GENERATED_DEBUG_KEYSTORE=true" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build release APK
+        run: ./gradlew :app:assembleRelease --no-daemon
+
+      - name: Align, sign, and verify release APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+
+          INPUT_APK="app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$INPUT_APK" ]; then
+            echo "::error::Expected release APK not found at $INPUT_APK"
+            exit 1
+          fi
+
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ -z "$SDK_ROOT" ]; then
+            echo "::error::ANDROID_HOME / ANDROID_SDK_ROOT is not set."
+            exit 1
+          fi
+
+          BUILD_TOOLS_DIR="$SDK_ROOT/build-tools/36.0.0"
+          if [ ! -x "$BUILD_TOOLS_DIR/apksigner" ] || [ ! -x "$BUILD_TOOLS_DIR/zipalign" ]; then
+            BUILD_TOOLS_DIR="$(find "$SDK_ROOT/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1 || true)"
+          fi
+          if [ -z "$BUILD_TOOLS_DIR" ] || [ ! -x "$BUILD_TOOLS_DIR/apksigner" ] || [ ! -x "$BUILD_TOOLS_DIR/zipalign" ]; then
+            yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0"
+            BUILD_TOOLS_DIR="$SDK_ROOT/build-tools/36.0.0"
+          fi
+
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            VERSION="$GITHUB_REF_NAME"
+          else
+            VERSION="build-${GITHUB_SHA::7}"
+          fi
+          SAFE_VERSION="$(printf '%s' "$VERSION" | tr -c 'A-Za-z0-9._-' '-')"
+
+          OUTPUT_APK="minimal-browser-${SAFE_VERSION}.apk"
+          OUTPUT_SHA="${OUTPUT_APK}.sha256"
+          KEYSTORE_PATH="$RUNNER_TEMP/release.keystore"
+          UNSIGNED_COPY="$RUNNER_TEMP/app-unsigned.apk"
+          ALIGNED_APK="$RUNNER_TEMP/app-aligned.apk"
+
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '\n\r ' | base64 --decode > "$KEYSTORE_PATH"
+
+          cp "$INPUT_APK" "$UNSIGNED_COPY"
+          # Strip debug v1 signature entries so the output APK carries only the release signer.
+          zip -d "$UNSIGNED_COPY" 'META-INF/*.SF' 'META-INF/*.RSA' 'META-INF/*.DSA' 'META-INF/*.EC' >/dev/null 2>&1 || true
+
+          "$BUILD_TOOLS_DIR/zipalign" -p -f 4 "$UNSIGNED_COPY" "$ALIGNED_APK"
+          "$BUILD_TOOLS_DIR/apksigner" sign \
+            --ks "$KEYSTORE_PATH" \
+            --ks-pass env:KEYSTORE_PASSWORD \
+            --ks-key-alias "$KEY_ALIAS" \
+            --key-pass env:KEY_PASSWORD \
+            --out "$OUTPUT_APK" \
+            "$ALIGNED_APK"
+
+          "$BUILD_TOOLS_DIR/apksigner" verify --verbose "$OUTPUT_APK"
+          sha256sum "$OUTPUT_APK" > "$OUTPUT_SHA"
+
+          echo "OUTPUT_APK=$OUTPUT_APK" >> "$GITHUB_ENV"
+          echo "OUTPUT_SHA=$OUTPUT_SHA" >> "$GITHUB_ENV"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.OUTPUT_APK }}
+          path: |
+            ${{ env.OUTPUT_APK }}
+            ${{ env.OUTPUT_SHA }}
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            ${{ env.OUTPUT_APK }}
+            ${{ env.OUTPUT_SHA }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+
+      - name: Clean up temporary keystores
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/release.keystore" "$RUNNER_TEMP/app-unsigned.apk" "$RUNNER_TEMP/app-aligned.apk"
+          if [ "${GENERATED_DEBUG_KEYSTORE:-}" = "true" ]; then
+            rm -f debug.keystore
+          fi
