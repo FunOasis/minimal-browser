@@ -1,0 +1,6 @@
+{
+  "name": "Minimal Browser",
+  "description": "A small, fast privacy-first browser with opt-in host and cosmetic ad blocking, tracking-parameter stripping, tab auto-freeze, encrypted password vault, history, bookmarks, and downloads.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}

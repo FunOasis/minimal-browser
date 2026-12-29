@@ -1,0 +1,17 @@
+{
+  "name": "Minimal Browser",
+  "short_name": "Minimal",
+  "description": "A small, fast privacy-first browser with host and cosmetic ad blocking, tracking-parameter stripping, tab auto-freeze, Reader Mode, and an encrypted password vault.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#000000",
+  "theme_color": "#000000",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

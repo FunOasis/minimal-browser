@@ -1,92 +1,59 @@
 # Minimal Browser
 
-A small, fast Android WebView browser. No bundled ad-blocklists, no
-telemetry, no third-party SDKs. Every network-facing feature is
-opt-in.
+A small, fast React + TypeScript rewrite of the Android [Minimal Browser](https://github.com/FunOasis/minimal-browser). Ships with zero bundled ad-blocklists and zero telemetry. Every network-facing feature is opt-in.
 
 ## Features
 
 **Browsing**
-- Multi-tab (max 10, LRU-evicted), auto-freeze of idle tabs
-- Session restore across app kill, reboot, and swipe-from-recents
-- Desktop mode (per-host UA), find-in-page, JS toggle (per-tab)
-- HTML5 fullscreen, `target="_blank"` popups open in new tabs
+- Multi-tab (up to 10 tabs, LRU eviction) with idle auto-freeze (configurable foreground/background thresholds)
+- Session restore across reloads (`localStorage`)
+- Per-tab JavaScript toggle (enforced via iframe `sandbox` attribute)
+- Per-host Desktop/Mobile User-Agent override (`m.` mobile subdomain parent promotion)
+- Find-in-page with live match highlighting and prev/next navigation
+- TLD-excluding autocomplete suggestions ranked from browsing history
+- Clean `minimal://home` start page with Brave Search and direct URL entry
 
-**Ad blocking** (opt-in — ships with zero lists)
-- Host-based blocking from user-added subscription URLs, merged into a
-  single sorted `LongArray` of FNV-1a hashes (~1.2 MB at 150k hosts)
-- Cosmetic filtering from EasyList `##` / `#@#` rules, injected as one
-  CSS block per page — no `MutationObserver`, no runtime DOM walks
-- Custom host list, custom URL substring patterns, `@@` exceptions
-- Tracking-param stripping (`utm_*`, `fbclid`, `gclid`, …) on main-frame
-  navigations only
-- Per-site disable / desktop-site override
+**Ad Blocking & Privacy** (opt-in — ships with zero lists)
+- Host-based blocking using a 64-bit FNV-1a reversed-label sorted `BigUint64Array` (`HostSet`)
+- EasyList-format cosmetic filtering (`##` / `#@#` rules, domain includes/negations, safety-checked selectors) injected as a single `<style>` block per page
+- Custom blocklist hosts, URL substring patterns, and `@@` exception rules
+- Tracking-parameter stripping (`utm_*`, `fbclid`, `gclid`, etc.) on main-frame navigations
+- Per-site disable blocking toggle and blocked-request inspector modal
 
-**Downloads**
-- `http(s)`: in-process, cookies + referer + UA forwarded (Chrome-style,
-  not `DownloadManager`)
-- `blob:` / `data:`: streamed in 1 MB chunks over a JS bridge → no OOM
-  on large canvas exports
-- Status-bar progress notifications; merged list view backed by
-  `DownloadRepository` (system `DownloadManager` + local records)
+**Storage & Utilities**
+- History (searchable, sortable by most recent / A–Z / most visited, clear older than 30 days / clear all)
+- Bookmarks (searchable, sortable, toggle from overflow menu)
+- Encrypted password vault using Web Crypto API (`AES-256-GCM`) with autofill pill, save-password prompt, per-site "never save" list, add / edit / delete / clear all
+- Downloads manager backed by the safe `/api/download` streaming endpoint
 
-**Storage**
-- History (searchable, sortable, favicons, `Clear older than 30 d`)
-- Bookmarks (searchable, sortable)
-- Password vault: `EncryptedSharedPreferences` (AES256-SIV keys,
-  AES256-GCM values, master key in Android Keystore). Autofill pill on
-  detected password fields; per-site "never save" list; add / edit /
-  delete / clear-all
-- Add-to-home-screen launcher shortcut per page
+## Architecture
 
-## Architecture notes
+- **Frontend (`src/`)**: React 19, TypeScript, Vite, Tailwind CSS v4
+- **Backend (`server.ts`)**: Express server hosting Vite middleware (dev) or `dist/` (production) with SSRF-hardened routes:
+  - `POST /api/fetch-page` — fetches remote pages with private-IP blocking, redirect hop validation, and size caps
+  - `POST /api/fetch-list` — fetches user-supplied blocklist and cosmetic subscription lists with conditional GET support
+  - `GET /api/download` — streams file downloads with attachment headers and `nosniff`
 
-**Two warehouses under `filesDir/`**
-- `blocklists/` — one ZIP per subscription, merged to `HostSet`
-  (sorted FNV-1a 64-bit `LongArray`; membership = binary search of
-  reversed-host prefixes)
-- `cosmetics/` — one ZIP per EasyList-format list, parsed once per boot
-  into generic + per-domain selector sets
+## Limitations (Web vs. Android)
 
-Both refresh via `WorkManager` every 12 h with per-list freshness
-windows (24 h hosts, 72 h cosmetic), conditional-GET validators, retry
-backoff on failure, and a fingerprinted flat cache for the host set so
-cold start skips ZIP decompression.
+- Cross-origin sites are fetched through the server proxy and rendered in a sandboxed `<iframe>` (`allow-forms allow-scripts` when JS is on, `allow-forms` when JS is off; never combined with `allow-same-origin`). Complex SPAs that rely on cookies, client-side `history.pushState`, or authenticated sessions may not behave identically to a native WebView.
+- Password vault encryption uses browser Web Crypto (`AES-256-GCM`) with a locally stored device key instead of Android Keystore.
+- Native OS features such as launcher shortcuts, status-bar download notifications, and `WorkManager` background refresh are omitted.
+- Subscription list storage uses browser `localStorage`, which has lower quota (~5–10 MB) than native app files.
 
-**Persistence** — history / bookmarks / prefs in `SharedPreferences`;
-favicons as PNGs in `filesDir/history_icons/` with an in-memory
-`LruCache`; parsed history list cached in memory so address-bar
-suggestions are O(1) after first load. Session snapshot written in
-`onStop`.
+## Development
 
-**Security** — `allowFileAccess=false`, mixed content never allowed,
-geolocation off, third-party cookies off, Safe Browsing on. SSL errors
-are refused (`handler.cancel()`).
+```bash
+npm install
+npm run dev
+```
 
-## Build
+Build for production:
 
-CI-only, via GitHub Actions (`.github/workflows/build.yml`).
-
-- **Push to `main`** → debug APK artifact on the workflow run
-- **Push a tag** `v1.2.3` or `1.2.3` → signed release APK attached to a
-  GitHub Release; `versionName` = tag (leading `v` stripped),
-  `versionCode` = `GITHUB_RUN_NUMBER`
-- **Manual run** from the Actions tab
-
-Release signing requires four repo secrets:
-`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`.
-Without them, the release build falls back to debug signing.
-
-SDK: `minSdk 26`, `targetSdk 34`, `compileSdk 34`, JDK 17, Gradle 8.4,
-Kotlin 1.9.22, AGP 8.2.2. `arm64-v8a` only.
-
-## Blocklist formats
-
-Host lists — plain hosts-file or Adblock-Plus `||domain^` lines.
-Cosmetic lists — EasyList `##` / `#@#` rules. Procedural rules
-(`:has()`, `:has-text()`, `#?#`, `:-abp-*`) are ignored by design:
-a single injected CSS block cannot express them. Custom URL patterns
-are plain substring matches.
+```bash
+npm run build
+npm start
+```
 
 ## License
 
