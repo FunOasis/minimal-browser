@@ -51,10 +51,10 @@ import com.example.ui.theme.MbColors
 @Composable
 fun GlassIconButton(
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
     enabled: Boolean = true,
     shape: Shape = CircleShape,
     tag: String = "",
-    modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
     val bgBrush = Brush.verticalGradient(
@@ -84,9 +84,9 @@ fun GlassIconButton(
 @Composable
 fun MbModalDialog(
     title: String,
-    subtitle: String? = null,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    subtitle: String? = null,
     footer: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {

@@ -4,9 +4,9 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.webkit.DownloadListener
 import android.webkit.JavascriptInterface
 import android.webkit.URLUtil
 import android.webkit.WebChromeClient
@@ -124,7 +124,7 @@ class TabWebViewManager(
         if (host.isEmpty() || adBlocker.isHostDisabled(host)) return
         val css = callbacks.getCosmeticRules().cssFor(url)
         if (css.isEmpty()) return
-        val jsLiteral = Json.encodeToString(kotlinx.serialization.serializer<String>(), css)
+        val jsLiteral = Json.encodeToString(css)
         val script = """
             (function() {
               try {
@@ -155,8 +155,8 @@ class TabWebViewManager(
     fun fillCredentials(tabId: Int, username: String, password: String) {
         val wv = webViews[tabId] ?: return
         if (!wv.settings.javaScriptEnabled) return
-        val uLit = Json.encodeToString(kotlinx.serialization.serializer<String>(), username)
-        val pLit = Json.encodeToString(kotlinx.serialization.serializer<String>(), password)
+        val uLit = Json.encodeToString(username)
+        val pLit = Json.encodeToString(password)
         val js = """
             (function() {
               try {
@@ -204,20 +204,17 @@ class TabWebViewManager(
             settings.apply {
                 this.javaScriptEnabled = javaScriptEnabled
                 domStorageEnabled = true
-                databaseEnabled = false
                 allowFileAccess = false
                 allowContentAccess = false
-                @Suppress("DEPRECATION")
-                allowFileAccessFromFileURLs = false
-                @Suppress("DEPRECATION")
-                allowUniversalAccessFromFileURLs = false
                 mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                 setSupportZoom(true)
                 builtInZoomControls = true
                 displayZoomControls = false
                 useWideViewPort = true
                 loadWithOverviewMode = true
-                safeBrowsingEnabled = true
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    safeBrowsingEnabled = true
+                }
                 cacheMode = WebSettings.LOAD_DEFAULT
                 mediaPlaybackRequiresUserGesture = true
                 setSupportMultipleWindows(false)
@@ -232,7 +229,7 @@ class TabWebViewManager(
                 }
             }
 
-            setDownloadListener(DownloadListener { url, _, contentDisposition, mimeType, contentLength ->
+            setDownloadListener { url, _, contentDisposition, mimeType, contentLength ->
                 if (Scoring.isSafeHttpUrl(url)) {
                     val guessed = URLUtil.guessFileName(url, contentDisposition, mimeType)
                     val clean = Scoring.sanitizeFilename(guessed)
@@ -240,7 +237,7 @@ class TabWebViewManager(
                         callbacks.onDownloadRequested(url, clean, mimeType ?: "application/octet-stream", contentLength)
                     }
                 }
-            })
+            }
 
             webChromeClient = object : WebChromeClient() {
                 override fun onProgressChanged(view: WebView?, newProgress: Int) {
@@ -329,7 +326,7 @@ class TabWebViewManager(
         }
     }
 
-    @Volatile private var lastKnownUrls = java.util.concurrent.ConcurrentHashMap<Int, String>()
+    private val lastKnownUrls = ConcurrentHashMap<Int, String>()
 
     fun recordCurrentUrl(tabId: Int, url: String) {
         lastKnownUrls[tabId] = url

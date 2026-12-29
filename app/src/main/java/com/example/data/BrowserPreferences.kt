@@ -1,9 +1,9 @@
 package com.example.data
 
 import android.content.Context
+import androidx.core.content.edit
 import com.example.core.PrefsState
 import com.example.core.SavedSession
-import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 class BrowserPreferences(context: Context) {
@@ -16,7 +16,7 @@ class BrowserPreferences(context: Context) {
     }
 
     fun savePrefs(state: PrefsState) {
-        prefs.edit().putString(KEY_PREFS, json.encodeToString(state)).apply()
+        prefs.edit { putString(KEY_PREFS, json.encodeToString(state)) }
     }
 
     fun loadSession(): SavedSession? {
@@ -28,11 +28,11 @@ class BrowserPreferences(context: Context) {
     }
 
     fun saveSession(session: SavedSession) {
-        prefs.edit().putString(KEY_SESSION, json.encodeToString(session)).apply()
+        prefs.edit { putString(KEY_SESSION, json.encodeToString(session)) }
     }
 
     fun clearSession() {
-        prefs.edit().remove(KEY_SESSION).apply()
+        prefs.edit { remove(KEY_SESSION) }
     }
 
     companion object {
