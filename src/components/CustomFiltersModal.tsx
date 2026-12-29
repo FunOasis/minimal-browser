@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { RefreshCw, Trash2, X } from 'lucide-react';
+import { Check, Plus, RefreshCw, Trash2, X } from 'lucide-react';
+import { FILTER_PRESETS, type FilterPreset } from '../lib/filterPresets';
 import { formatAge, formatBytes } from '../lib/scoring';
 import type { BlocklistEntry, CosmeticEntry } from '../lib/types';
 
@@ -10,19 +11,35 @@ interface CustomFiltersModalProps {
   cosmeticEntries: CosmeticEntry[];
   customBlocklist: string;
   customFilters: string;
-  stats: { hosts: number; patterns: number; cosmetics: number };
+  autoRefreshHours: number;
+  stats: {
+    hosts: number;
+    thirdPartyHosts?: number;
+    allowHosts?: number;
+    patterns: number;
+    exceptions?: number;
+    cosmetics: number;
+  };
   saving: boolean;
   onSave: (data: {
     subscriptionUrls: string[];
     cosmeticUrls: string[];
     customBlocklist: string;
     customFilters: string;
+    autoRefreshHours: number;
   }) => Promise<void>;
   onClearCustom: () => void;
   onRemoveBlocklist: (url: string) => void;
   onRemoveCosmetic: (url: string) => void;
   onRefreshAll?: () => Promise<void>;
 }
+
+const REFRESH_OPTIONS = [
+  { value: 0, label: 'Manual only' },
+  { value: 12, label: 'Every 12 hours' },
+  { value: 24, label: 'Daily' },
+  { value: 168, label: 'Weekly' },
+];
 
 export const CustomFiltersModal: React.FC<CustomFiltersModalProps> = ({
   open,
@@ -31,6 +48,7 @@ export const CustomFiltersModal: React.FC<CustomFiltersModalProps> = ({
   cosmeticEntries,
   customBlocklist,
   customFilters,
+  autoRefreshHours,
   stats,
   saving,
   onSave,
@@ -43,6 +61,7 @@ export const CustomFiltersModal: React.FC<CustomFiltersModalProps> = ({
   const [cosmeticsText, setCosmeticsText] = useState('');
   const [hostsText, setHostsText] = useState('');
   const [patternsText, setPatternsText] = useState('');
+  const [refreshHours, setRefreshHours] = useState(autoRefreshHours);
 
   useEffect(() => {
     if (!open) return;
@@ -50,7 +69,8 @@ export const CustomFiltersModal: React.FC<CustomFiltersModalProps> = ({
     setCosmeticsText(cosmeticEntries.map((e) => e.url).join('\n'));
     setHostsText(customBlocklist);
     setPatternsText(customFilters);
-  }, [open, blocklistEntries, cosmeticEntries, customBlocklist, customFilters]);
+    setRefreshHours(autoRefreshHours);
+  }, [open, blocklistEntries, cosmeticEntries, customBlocklist, customFilters, autoRefreshHours]);
 
   if (!open) return null;
 
@@ -60,15 +80,41 @@ export const CustomFiltersModal: React.FC<CustomFiltersModalProps> = ({
       .map((l) => l.trim())
       .filter((l) => l.length > 0 && !l.startsWith('#') && !l.startsWith('!'));
 
+  const activeBlockUrls = new Set(parseUrls(subsText));
+  const activeCosmeticUrls = new Set(parseUrls(cosmeticsText));
+
+  const togglePreset = (preset: FilterPreset) => {
+    if (preset.kind === 'blocklist') {
+      const next = new Set(parseUrls(subsText));
+      if (next.has(preset.url)) next.delete(preset.url);
+      else next.add(preset.url);
+      setSubsText(Array.from(next).join('\n'));
+    } else {
+      const next = new Set(parseUrls(cosmeticsText));
+      if (next.has(preset.url)) next.delete(preset.url);
+      else next.add(preset.url);
+      setCosmeticsText(Array.from(next).join('\n'));
+    }
+  };
+
   const handleSave = async () => {
     await onSave({
       subscriptionUrls: Array.from(new Set(parseUrls(subsText))),
       cosmeticUrls: Array.from(new Set(parseUrls(cosmeticsText))),
       customBlocklist: hostsText,
       customFilters: patternsText,
+      autoRefreshHours: refreshHours,
     });
     onClose();
   };
+
+  const summaryParts = [
+    `${stats.hosts.toLocaleString()} hosts`,
+    ...(stats.allowHosts ? [`${stats.allowHosts.toLocaleString()} allow`] : []),
+    `${stats.patterns} patterns`,
+    ...(stats.exceptions ? [`${stats.exceptions} exceptions`] : []),
+    `${stats.cosmetics.toLocaleString()} cosmetic`,
+  ];
 
   return (
     <div
@@ -86,7 +132,7 @@ export const CustomFiltersModal: React.FC<CustomFiltersModalProps> = ({
           <div>
             <h2 className="text-[16px] font-semibold text-white">Ad blocking</h2>
             <p className="mt-0.5 text-[12px] tabular-nums text-[#8A8A8A]">
-              Active: {stats.hosts.toLocaleString()} hosts · {stats.patterns} patterns · {stats.cosmetics.toLocaleString()} cosmetic
+              Active: {summaryParts.join(' · ')}
             </p>
           </div>
           <button
@@ -100,13 +146,86 @@ export const CustomFiltersModal: React.FC<CustomFiltersModalProps> = ({
         </div>
 
         <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
+          {/* Curated Opt-In Presets */}
+          <section>
+            <div className="flex items-center justify-between">
+              <h3 className="text-[14px] font-semibold text-white">Curated presets</h3>
+              <span className="text-[11px] text-[#8A8A8A]">Opt-in · tap to toggle</span>
+            </div>
+            <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {FILTER_PRESETS.map((preset) => {
+                const selected =
+                  preset.kind === 'blocklist'
+                    ? activeBlockUrls.has(preset.url)
+                    : activeCosmeticUrls.has(preset.url);
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => togglePreset(preset)}
+                    className={`flex items-start gap-2.5 rounded-xl border p-3 text-left transition-colors ${
+                      selected
+                        ? 'border-[#4D6BFE]/60 bg-[#4D6BFE]/12'
+                        : 'border-white/[0.1] bg-white/[0.03] hover:bg-white/[0.06]'
+                    }`}
+                  >
+                    <div
+                      className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md ${
+                        selected
+                          ? 'bg-[#4D6BFE] text-white'
+                          : 'border border-white/[0.2] text-[#8A8A8A]'
+                      }`}
+                    >
+                      {selected ? <Check className="h-3 w-3" strokeWidth={3} /> : <Plus className="h-3 w-3" strokeWidth={2.5} />}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate text-[13px] font-medium text-white">
+                          {preset.name}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 line-clamp-2 text-[11px] leading-snug text-[#8A8A8A]">
+                        {preset.description}
+                      </p>
+                      <span className="mt-1 inline-block text-[10px] font-medium uppercase tracking-wider text-[#8A8A8A]">
+                        {preset.kind}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Auto-refresh schedule */}
+          <section className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-white/[0.03] px-3.5 py-2.5">
+            <div>
+              <h3 className="text-[13px] font-semibold text-white">Auto-refresh lists</h3>
+              <p className="text-[11px] text-[#8A8A8A]">
+                Uses conditional checks so unchanged lists aren’t re-downloaded.
+              </p>
+            </div>
+            <select
+              value={refreshHours}
+              onChange={(e) => setRefreshHours(Number(e.target.value))}
+              aria-label="Auto-refresh interval"
+              className="rounded-lg border border-white/[0.15] bg-[#141416] px-2.5 py-1.5 text-[12px] font-medium text-white outline-none focus:border-[#4D6BFE]"
+            >
+              {REFRESH_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </section>
+
           {/* Host Subscriptions */}
           <section>
             <label className="block text-[14px] font-semibold text-white">
-              Add subscription URLs
+              Subscription URLs
             </label>
             <p className="mt-0.5 text-[12px] text-[#8A8A8A]">
-              One URL per line. Supports hosts-file or Adblock-Plus ||domain^ syntax. Lines starting with # or ! are ignored.
+              One URL per line. Supports hosts-file, ABP ||domain^, @@ allowlists, and $third-party / $domain= rules. Cosmetic lines are skipped automatically.
             </p>
             <textarea
               value={subsText}
@@ -123,7 +242,7 @@ export const CustomFiltersModal: React.FC<CustomFiltersModalProps> = ({
             <h3 className="text-[14px] font-semibold text-white">Warehouse</h3>
             {blocklistEntries.length === 0 ? (
               <p className="mt-1.5 text-[12px] text-[#8A8A8A]">
-                No lists cached yet. Paste URLs above and press Save.
+                No lists cached yet. Pick a preset or paste URLs above and press Save.
               </p>
             ) : (
               <div className="mt-2 space-y-2">
@@ -138,7 +257,7 @@ export const CustomFiltersModal: React.FC<CustomFiltersModalProps> = ({
                       </div>
                       <div className="mt-0.5 text-[11px] tabular-nums text-[#8A8A8A]">
                         {entry.ok
-                          ? `${entry.hostCount.toLocaleString()} hosts · ${formatBytes(entry.byteSize)} · ${formatAge(entry.lastFetched)}`
+                          ? `${entry.hostCount.toLocaleString()} rules · ${formatBytes(entry.byteSize)} · ${formatAge(entry.lastFetched)}`
                           : `Failed: ${entry.error || 'unknown'}`}
                       </div>
                     </div>
@@ -162,7 +281,7 @@ export const CustomFiltersModal: React.FC<CustomFiltersModalProps> = ({
               Cosmetic subscriptions
             </label>
             <p className="mt-0.5 text-[12px] text-[#8A8A8A]">
-              EasyList-format lists (## and #@# rules) injected as a single CSS block per page. Procedural rules are ignored.
+              EasyList-format lists (## and #@# rules) injected as a single CSS block per page. Cached with conditional headers.
             </p>
             <textarea
               value={cosmeticsText}
@@ -231,7 +350,7 @@ export const CustomFiltersModal: React.FC<CustomFiltersModalProps> = ({
           {/* Custom URL patterns */}
           <section>
             <label className="block text-[14px] font-semibold text-white">
-              Custom URL patterns
+              Custom URL patterns & exceptions
             </label>
             <p className="mt-0.5 text-[12px] text-[#8A8A8A]">
               One URL substring per line. Prefix with @@ for exception rules. Example: /ads/ or @@trusted.example.com

@@ -58,6 +58,7 @@ export function buildBackupPayload(params: {
       freezeIdleForegroundMinutes: params.prefs.freezeIdleForegroundMinutes,
       freezeIdleBackgroundMinutes: params.prefs.freezeIdleBackgroundMinutes,
       vaultNeverSaveHosts: params.prefs.vaultNeverSaveHosts,
+      blocklistAutoRefreshHours: params.prefs.blocklistAutoRefreshHours ?? 24,
     },
     bookmarks: params.bookmarks.slice(0, 500),
     subscriptionUrls: params.blocklistEntries.map((e) => e.url).slice(0, 100),
@@ -121,6 +122,12 @@ export function parseBackupPayload(rawJson: string): {
         ? Math.round(rawPrefs.freezeIdleBackgroundMinutes)
         : DEFAULT_PREFS.freezeIdleBackgroundMinutes,
     vaultNeverSaveHosts: sanitizeStringList(rawPrefs.vaultNeverSaveHosts),
+    blocklistAutoRefreshHours:
+      typeof rawPrefs.blocklistAutoRefreshHours === 'number' &&
+      rawPrefs.blocklistAutoRefreshHours >= 0 &&
+      rawPrefs.blocklistAutoRefreshHours <= 720
+        ? Math.round(rawPrefs.blocklistAutoRefreshHours)
+        : 24,
   };
 
   const bookmarks: BookmarkEntry[] = [];

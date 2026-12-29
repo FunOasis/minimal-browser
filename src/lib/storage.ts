@@ -37,6 +37,7 @@ export const DEFAULT_PREFS: PrefsState = {
   freezeIdleForegroundMinutes: 10,
   freezeIdleBackgroundMinutes: 2,
   vaultNeverSaveHosts: [],
+  blocklistAutoRefreshHours: 24,
 };
 
 function readJson<T>(key: string, fallback: T): T {
@@ -68,6 +69,10 @@ export function loadPrefs(): PrefsState {
     desktopHosts: Array.isArray(saved.desktopHosts) ? saved.desktopHosts : [],
     removeParams: Array.isArray(saved.removeParams) ? saved.removeParams : [...DEFAULT_REMOVE_PARAMS],
     vaultNeverSaveHosts: Array.isArray(saved.vaultNeverSaveHosts) ? saved.vaultNeverSaveHosts : [],
+    blocklistAutoRefreshHours:
+      typeof saved.blocklistAutoRefreshHours === 'number' && saved.blocklistAutoRefreshHours >= 0
+        ? saved.blocklistAutoRefreshHours
+        : 24,
   };
 }
 

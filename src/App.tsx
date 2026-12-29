@@ -15,9 +15,10 @@ import { SiteExceptionsModal } from './components/SiteExceptionsModal';
 import { TabSwitcherSheet } from './components/TabSwitcherSheet';
 import { TopBar } from './components/TopBar';
 import { VaultView } from './components/VaultView';
-import { AdBlockerEngine, parseSubscriptionHosts } from './lib/adBlocker';
+import { AdBlockerEngine } from './lib/adBlocker';
 import { buildBackupPayload, parseBackupPayload } from './lib/backup';
 import { CosmeticRules } from './lib/cosmeticRules';
+import { parseBlocklistOffThread, parseCosmeticCountOffThread } from './lib/filterParserClient';
 import { buildErrorPageHtml, processHtmlForTab } from './lib/pageProcessor';
 import { extractReadableArticle, type ReadableArticle } from './lib/readerMode';
 import {
@@ -69,9 +70,9 @@ import { vaultStore, type VaultStatus } from './lib/vaultStore';
 import {
   deleteWarehouseBlocklist,
   deleteWarehouseCosmetic,
+  loadAllWarehouseBlocklistsAsync,
   loadAllWarehouseCosmeticsAsync,
-  loadAllWarehouseHostsAsync,
-  putWarehouseBlocklistHosts,
+  putWarehouseBlocklistParsed,
   putWarehouseCosmeticRaw,
 } from './lib/warehouseDb';
 
@@ -261,13 +262,17 @@ export const App: React.FC = () => {
   useEffect(() => {
     let cancelled = false;
     void (async () => {
-      const [subHosts, rawCosmetics] = await Promise.all([
-        loadAllWarehouseHostsAsync(blocklistEntries),
+      const [mergedBlocklists, rawCosmetics] = await Promise.all([
+        loadAllWarehouseBlocklistsAsync(blocklistEntries),
         loadAllWarehouseCosmeticsAsync(cosmeticEntries),
       ]);
       if (cancelled) return;
       blockerRef.current.update({
-        subscriptionHosts: subHosts,
+        subscriptionHosts: mergedBlocklists.subscriptionHosts,
+        thirdPartyHosts: mergedBlocklists.thirdPartyHosts,
+        allowHosts: mergedBlocklists.allowHosts,
+        scopedBlocks: mergedBlocklists.scopedBlocks,
+        scopedAllows: mergedBlocklists.scopedAllows,
         customBlocklist: prefs.customBlocklist,
         customFilters: prefs.customFilters,
         disabledHosts: prefs.disabledHosts,
@@ -692,6 +697,21 @@ export const App: React.FC = () => {
               : t
           )
         );
+      } else if (data.type === 'mb:blocked' && typeof data.url === 'string') {
+        const blockedUrl = data.url;
+        setTabs((prev) =>
+          prev.map((t) => {
+            if (t.id !== activeTab.id) return t;
+            if (t.blockedItems.includes(blockedUrl)) return t;
+            const nextItems =
+              t.blockedItems.length < 250 ? [...t.blockedItems, blockedUrl] : t.blockedItems;
+            return {
+              ...t,
+              blockedCount: t.blockedCount + 1,
+              blockedItems: nextItems,
+            };
+          })
+        );
       } else if (data.type === 'mb:vault-capture') {
         const host = String(data.host || '').trim().toLowerCase();
         const username = String(data.username || '').trim();
@@ -871,9 +891,25 @@ export const App: React.FC = () => {
     const nextDisabled = disabled
       ? prefs.disabledHosts.filter((d) => !(currentHost === d || currentHost.endsWith(`.${d}`)))
       : Array.from(new Set([...prefs.disabledHosts, currentHost])).sort();
+    // Apply synchronously so the immediate reload never races against the async effect
+    blockerRef.current.setDisabledHosts(nextDisabled);
     setPrefs((p) => ({ ...p, disabledHosts: nextDisabled }));
     notify(disabled ? `Blocking on for ${currentHost}` : `Blocking off for ${currentHost}`);
-    setTimeout(() => void fetchIntoTab(activeTab.id, activeTab.url, { pushHistory: false }), 40);
+    void fetchIntoTab(activeTab.id, activeTab.url, { pushHistory: false });
+  };
+
+  const allowBlockedUrl = (url: string) => {
+    if (!activeTab) return;
+    const rule = `@@${url.trim()}`;
+    const existingLines = prefs.customFilters.split(/\r?\n/).map((l) => l.trim());
+    const nextFilters = existingLines.includes(rule)
+      ? prefs.customFilters
+      : [prefs.customFilters.trim(), rule].filter(Boolean).join('\n');
+    blockerRef.current.setCustomFilters(nextFilters);
+    setPrefs((p) => ({ ...p, customFilters: nextFilters }));
+    setBlockedModalOpen(false);
+    notify('Added allowlist exception', 'success');
+    void fetchIntoTab(activeTab.id, activeTab.url, { pushHistory: false });
   };
 
   const handleToggleBookmark = () => {
@@ -913,12 +949,13 @@ export const App: React.FC = () => {
     iframeRef.current?.contentWindow?.postMessage({ type: 'mb:find-clear' }, '*');
   };
 
-  // Save filter subscriptions & custom rules (persisted in IndexedDB warehouse)
+  // Save filter subscriptions & custom rules (parsed off-thread, persisted in IndexedDB)
   const handleSaveFilters = useCallback(async (data: {
     subscriptionUrls: string[];
     cosmeticUrls: string[];
     customBlocklist: string;
     customFilters: string;
+    autoRefreshHours?: number;
   }) => {
     setFiltersSaving(true);
     try {
@@ -926,6 +963,9 @@ export const App: React.FC = () => {
         ...p,
         customBlocklist: data.customBlocklist,
         customFilters: data.customFilters,
+        ...(typeof data.autoRefreshHours === 'number'
+          ? { blocklistAutoRefreshHours: data.autoRefreshHours }
+          : {}),
       }));
 
       // Diff blocklists
@@ -954,11 +994,13 @@ export const App: React.FC = () => {
           });
           const json = await resp.json();
           if (!resp.ok || json.error) throw new Error(json.error || `HTTP ${resp.status}`);
-          const hosts = Array.from(parseSubscriptionHosts(json.text || ''));
-          const saved = await putWarehouseBlocklistHosts(url, hosts);
+          const parsed = await parseBlocklistOffThread(json.text || '');
+          const saved = await putWarehouseBlocklistParsed(url, parsed);
+          const ruleCount =
+            parsed.hosts.length + parsed.thirdPartyHosts.length + parsed.scopedBlocks.length;
           nextBlocklist.push({
             url,
-            hostCount: hosts.length,
+            hostCount: ruleCount,
             byteSize: json.byteSize || 0,
             lastFetched: now,
             lastAttemptAt: now,
@@ -1011,16 +1053,18 @@ export const App: React.FC = () => {
           const json = await resp.json();
           if (!resp.ok || json.error) throw new Error(json.error || `HTTP ${resp.status}`);
           const rawText = String(json.text || '');
-          const parsed = CosmeticRules.parse(rawText);
+          const ruleCount = await parseCosmeticCountOffThread(rawText);
           const saved = await putWarehouseCosmeticRaw(url, rawText);
           nextCosmetics.push({
             url,
-            ruleCount: parsed.totalCount,
+            ruleCount,
             byteSize: json.byteSize || 0,
             lastFetched: now,
             lastAttemptAt: now,
             ok: saved,
             error: saved ? null : 'Storage quota exceeded',
+            etag: json.etag || null,
+            lastModified: json.lastModified || null,
           });
           if (!saved) failCount++;
         } catch (err) {
@@ -1033,6 +1077,8 @@ export const App: React.FC = () => {
             lastAttemptAt: now,
             ok: false,
             error: err instanceof Error ? err.message : 'Fetch failed',
+            etag: null,
+            lastModified: null,
           });
         }
       }
@@ -1047,7 +1093,7 @@ export const App: React.FC = () => {
     }
   }, [blocklistEntries, cosmeticEntries, notify]);
 
-  const handleRefreshAllFilters = useCallback(async () => {
+  const handleRefreshAllFilters = useCallback(async (silent = false) => {
     setFiltersSaving(true);
     try {
       let updatedCount = 0;
@@ -1072,17 +1118,24 @@ export const App: React.FC = () => {
           });
           const json = await resp.json();
           if (json.notModified) {
-            nextBlocklist.push({ ...entry, lastAttemptAt: now });
+            nextBlocklist.push({
+              ...entry,
+              lastAttemptAt: now,
+              etag: json.etag || entry.etag,
+              lastModified: json.lastModified || entry.lastModified,
+            });
             continue;
           }
           if (!resp.ok || json.error) throw new Error(json.error || `HTTP ${resp.status}`);
-          const hosts = Array.from(parseSubscriptionHosts(json.text || ''));
-          const saved = await putWarehouseBlocklistHosts(entry.url, hosts);
+          const parsed = await parseBlocklistOffThread(json.text || '');
+          const saved = await putWarehouseBlocklistParsed(entry.url, parsed);
+          const ruleCount =
+            parsed.hosts.length + parsed.thirdPartyHosts.length + parsed.scopedBlocks.length;
           if (saved) updatedCount++;
           else failCount++;
           nextBlocklist.push({
             url: entry.url,
-            hostCount: saved ? hosts.length : entry.hostCount,
+            hostCount: saved ? ruleCount : entry.hostCount,
             byteSize: saved ? json.byteSize || 0 : entry.byteSize,
             lastFetched: saved ? now : entry.lastFetched,
             lastAttemptAt: now,
@@ -1113,23 +1166,39 @@ export const App: React.FC = () => {
               'Content-Type': 'application/json',
               'X-Requested-With': 'MinimalBrowser',
             },
-            body: JSON.stringify({ url: entry.url, kind: 'cosmetic' }),
+            body: JSON.stringify({
+              url: entry.url,
+              kind: 'cosmetic',
+              etag: entry.etag,
+              lastModified: entry.lastModified,
+            }),
           });
           const json = await resp.json();
+          if (json.notModified) {
+            nextCosmetics.push({
+              ...entry,
+              lastAttemptAt: now,
+              etag: json.etag || entry.etag,
+              lastModified: json.lastModified || entry.lastModified,
+            });
+            continue;
+          }
           if (!resp.ok || json.error) throw new Error(json.error || `HTTP ${resp.status}`);
           const rawText = String(json.text || '');
-          const parsed = CosmeticRules.parse(rawText);
+          const ruleCount = await parseCosmeticCountOffThread(rawText);
           const saved = await putWarehouseCosmeticRaw(entry.url, rawText);
           if (saved) updatedCount++;
           else failCount++;
           nextCosmetics.push({
             url: entry.url,
-            ruleCount: saved ? parsed.totalCount : entry.ruleCount,
+            ruleCount: saved ? ruleCount : entry.ruleCount,
             byteSize: saved ? json.byteSize || 0 : entry.byteSize,
             lastFetched: saved ? now : entry.lastFetched,
             lastAttemptAt: now,
             ok: saved ? true : entry.ok,
             error: saved ? null : 'Storage quota exceeded',
+            etag: json.etag || entry.etag,
+            lastModified: json.lastModified || entry.lastModified,
           });
         } catch (err) {
           failCount++;
@@ -1143,13 +1212,44 @@ export const App: React.FC = () => {
       saveCosmeticManifest(nextCosmetics);
       setCosmeticEntries(nextCosmetics);
 
-      if (failCount > 0) notify(`Refreshed (${failCount} failed)`, 'danger');
-      else if (updatedCount > 0) notify(`Refreshed ${updatedCount} list${updatedCount === 1 ? '' : 's'}`, 'success');
-      else notify('All lists up to date', 'success');
+      if (!silent) {
+        if (failCount > 0) notify(`Refreshed (${failCount} failed)`, 'danger');
+        else if (updatedCount > 0) notify(`Refreshed ${updatedCount} list${updatedCount === 1 ? '' : 's'}`, 'success');
+        else notify('All lists up to date', 'success');
+      }
     } finally {
       setFiltersSaving(false);
     }
   }, [blocklistEntries, cosmeticEntries, notify]);
+
+  // Scheduled background auto-refresh for stale filter lists
+  const autoRefreshRunningRef = useRef(false);
+  useEffect(() => {
+    const hours = prefs.blocklistAutoRefreshHours ?? 24;
+    if (hours <= 0) return;
+    if (blocklistEntries.length === 0 && cosmeticEntries.length === 0) return;
+
+    const checkAndRefresh = () => {
+      if (autoRefreshRunningRef.current || filtersSaving) return;
+      const maxAgeMs = hours * 60 * 60 * 1000;
+      const now = Date.now();
+      const anyStale =
+        blocklistEntries.some((e) => now - (e.lastAttemptAt || 0) >= maxAgeMs) ||
+        cosmeticEntries.some((e) => now - (e.lastAttemptAt || 0) >= maxAgeMs);
+      if (!anyStale) return;
+      autoRefreshRunningRef.current = true;
+      void handleRefreshAllFilters(true).finally(() => {
+        autoRefreshRunningRef.current = false;
+      });
+    };
+
+    const initialTimer = window.setTimeout(checkAndRefresh, 4_000);
+    const interval = window.setInterval(checkAndRefresh, 30 * 60_000);
+    return () => {
+      window.clearTimeout(initialTimer);
+      window.clearInterval(interval);
+    };
+  }, [prefs.blocklistAutoRefreshHours, blocklistEntries, cosmeticEntries, filtersSaving, handleRefreshAllFilters]);
 
   const handleExportBackup = () => {
     const payload = buildBackupPayload({
@@ -1288,7 +1388,10 @@ export const App: React.FC = () => {
     const s = blockerRef.current.stats();
     return {
       hosts: s.hosts,
+      thirdPartyHosts: s.thirdPartyHosts,
+      allowHosts: s.allowHosts,
       patterns: s.patterns,
+      exceptions: s.exceptions,
       cosmetics: cosmeticRulesRef.current.totalCount,
     };
   }, [rulesVersion]);
@@ -1711,10 +1814,11 @@ export const App: React.FC = () => {
         cosmeticEntries={cosmeticEntries}
         customBlocklist={prefs.customBlocklist}
         customFilters={prefs.customFilters}
+        autoRefreshHours={prefs.blocklistAutoRefreshHours ?? 24}
         stats={filterStats}
         saving={filtersSaving}
         onSave={handleSaveFilters}
-        onRefreshAll={handleRefreshAllFilters}
+        onRefreshAll={() => handleRefreshAllFilters(false)}
         onClearCustom={() => {
           setPrefs((p) => ({ ...p, customBlocklist: '', customFilters: '' }));
           notify('Filters cleared');
@@ -1785,9 +1889,18 @@ export const App: React.FC = () => {
               {activeTab.blockedItems.map((item, i) => (
                 <div
                   key={`${item}-${i}`}
-                  className="break-all rounded-lg bg-white/[0.04] px-3 py-2 font-mono text-[11px] text-[#8A8A8A]"
+                  className="flex items-start gap-2 rounded-lg bg-white/[0.04] px-3 py-2"
                 >
-                  {item}
+                  <span className="min-w-0 flex-1 break-all font-mono text-[11px] text-[#8A8A8A]">
+                    {item}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => allowBlockedUrl(item)}
+                    className="shrink-0 rounded-md border border-[#4ADE80]/30 bg-[#4ADE80]/10 px-2 py-0.5 text-[11px] font-medium text-[#8FE3AE] hover:bg-[#4ADE80]/20"
+                  >
+                    Allow
+                  </button>
                 </div>
               ))}
             </div>

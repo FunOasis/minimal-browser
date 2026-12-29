@@ -1,8 +1,9 @@
 /**
- * IndexedDB storage for blocklist host subscriptions and cosmetic filter lists.
- * Frees localStorage from 5 MB quota pressure and transparently migrates any
- * legacy localStorage entries on first read.
+ * IndexedDB storage for blocklist subscriptions (hosts + scoped/allow rules)
+ * and cosmetic filter lists. Backward-compatible with legacy `{ url, hosts }`
+ * records and migrates any legacy localStorage entries transparently.
  */
+import type { DomainScopedRule, ParsedSubscriptionList } from './adBlocker';
 import type { BlocklistEntry, CosmeticEntry } from './types';
 
 const DB_NAME = 'minimal-browser-warehouse';
@@ -12,6 +13,23 @@ const STORE_COSMETICS = 'cosmetics';
 
 const LEGACY_BLOCKLIST_PREFIX = 'mb_blocklist_data_';
 const LEGACY_COSMETIC_PREFIX = 'mb_cosmetic_data_';
+
+interface StoredBlocklistRecord {
+  url: string;
+  hosts: string[];
+  thirdPartyHosts?: string[];
+  scopedBlocks?: DomainScopedRule[];
+  allowHosts?: string[];
+  scopedAllows?: DomainScopedRule[];
+}
+
+export interface MergedWarehouseBlocklists {
+  subscriptionHosts: Set<string>;
+  thirdPartyHosts: Set<string>;
+  allowHosts: Set<string>;
+  scopedBlocks: DomainScopedRule[];
+  scopedAllows: DomainScopedRule[];
+}
 
 function hashKey(url: string): string {
   let h = 2166136261;
@@ -137,32 +155,44 @@ function removeLegacyCosmetic(url: string): void {
   }
 }
 
-export async function putWarehouseBlocklistHosts(url: string, hosts: string[]): Promise<boolean> {
-  const savedInIdb = await idbPut(STORE_BLOCKLISTS, { url, hosts });
+export async function putWarehouseBlocklistParsed(
+  url: string,
+  parsed: ParsedSubscriptionList
+): Promise<boolean> {
+  const record: StoredBlocklistRecord = {
+    url,
+    hosts: parsed.hosts,
+    thirdPartyHosts: parsed.thirdPartyHosts,
+    scopedBlocks: parsed.scopedBlocks,
+    allowHosts: parsed.allowHosts,
+    scopedAllows: parsed.scopedAllows,
+  };
+  const savedInIdb = await idbPut(STORE_BLOCKLISTS, record);
   if (savedInIdb) {
     removeLegacyBlocklist(url);
     return true;
   }
   try {
-    localStorage.setItem(`${LEGACY_BLOCKLIST_PREFIX}${hashKey(url)}`, hosts.join('\n'));
+    localStorage.setItem(`${LEGACY_BLOCKLIST_PREFIX}${hashKey(url)}`, parsed.hosts.join('\n'));
     return true;
   } catch {
     return false;
   }
 }
 
-export async function getWarehouseBlocklistHosts(url: string): Promise<string[]> {
-  const record = await idbGet<{ url: string; hosts: string[] }>(STORE_BLOCKLISTS, url);
+export async function getWarehouseBlocklistRecord(url: string): Promise<StoredBlocklistRecord | null> {
+  const record = await idbGet<StoredBlocklistRecord>(STORE_BLOCKLISTS, url);
   if (record && Array.isArray(record.hosts)) {
-    return record.hosts;
+    return record;
   }
   const legacy = readLegacyBlocklist(url);
   if (legacy.length > 0) {
-    const migrated = await idbPut(STORE_BLOCKLISTS, { url, hosts: legacy });
-    if (migrated) removeLegacyBlocklist(url);
-    return legacy;
+    const migrated: StoredBlocklistRecord = { url, hosts: legacy };
+    const ok = await idbPut(STORE_BLOCKLISTS, migrated);
+    if (ok) removeLegacyBlocklist(url);
+    return migrated;
   }
-  return [];
+  return null;
 }
 
 export async function deleteWarehouseBlocklist(url: string): Promise<void> {
@@ -170,14 +200,34 @@ export async function deleteWarehouseBlocklist(url: string): Promise<void> {
   removeLegacyBlocklist(url);
 }
 
-export async function loadAllWarehouseHostsAsync(entries: BlocklistEntry[]): Promise<Set<string>> {
-  const out = new Set<string>();
+export async function loadAllWarehouseBlocklistsAsync(
+  entries: BlocklistEntry[]
+): Promise<MergedWarehouseBlocklists> {
+  const subscriptionHosts = new Set<string>();
+  const thirdPartyHosts = new Set<string>();
+  const allowHosts = new Set<string>();
+  const scopedBlocks: DomainScopedRule[] = [];
+  const scopedAllows: DomainScopedRule[] = [];
+
   const active = entries.filter((e) => e.ok);
-  const lists = await Promise.all(active.map((e) => getWarehouseBlocklistHosts(e.url)));
-  for (const hosts of lists) {
-    for (const h of hosts) out.add(h);
+  const records = await Promise.all(active.map((e) => getWarehouseBlocklistRecord(e.url)));
+  for (const rec of records) {
+    if (!rec) continue;
+    for (const h of rec.hosts) subscriptionHosts.add(h);
+    if (rec.thirdPartyHosts) {
+      for (const h of rec.thirdPartyHosts) thirdPartyHosts.add(h);
+    }
+    if (rec.allowHosts) {
+      for (const h of rec.allowHosts) allowHosts.add(h);
+    }
+    if (rec.scopedBlocks) {
+      for (const r of rec.scopedBlocks) scopedBlocks.push(r);
+    }
+    if (rec.scopedAllows) {
+      for (const r of rec.scopedAllows) scopedAllows.push(r);
+    }
   }
-  return out;
+  return { subscriptionHosts, thirdPartyHosts, allowHosts, scopedBlocks, scopedAllows };
 }
 
 export async function putWarehouseCosmeticRaw(url: string, text: string): Promise<boolean> {

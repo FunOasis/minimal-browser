@@ -55,6 +55,8 @@ export interface CosmeticEntry {
   lastAttemptAt: number;
   ok: boolean;
   error: string | null;
+  etag?: string | null;
+  lastModified?: string | null;
 }
 
 export interface PrefsState {
@@ -68,6 +70,7 @@ export interface PrefsState {
   freezeIdleForegroundMinutes: number;
   freezeIdleBackgroundMinutes: number;
   vaultNeverSaveHosts: string[];
+  blocklistAutoRefreshHours?: number;
 }
 
 export interface TabState {
