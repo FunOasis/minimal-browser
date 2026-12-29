@@ -1,43 +1,28 @@
-# Gradle
-.gradle/
-build/
-app/build/
-!gradle/wrapper/gradle-wrapper.jar
+# Dependencies
+node_modules/
 
-# Android
-*.apk
-*.aar
-*.ap_
-*.dex
-*.class
-output.json
-captures/
+# Build output
+dist/
+dist-server/
 
-# Local configuration
-local.properties
+# Environment
+.env
+.env.local
+.env.*.local
 
 # IDE
 .idea/
 *.iml
 .vscode/
 .settings/
-.project
-.classpath
 
 # OS
 .DS_Store
 Thumbs.db
 
-# Native
-.externalNativeBuild/
-.cxx/
-
 # Logs
 *.log
-
-# Keystores
-*.jks
-*.keystore
+npm-debug.log*
 
 # Backups
 *.bak
