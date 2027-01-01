@@ -104,23 +104,14 @@ jobs:
             "platforms;android-36" \
             "build-tools;36.0.0"
 
-      # No Gradle wrapper (gradlew / gradle/wrapper/...) is committed to
-      # this repo, so the build steps below call the system `gradle`
-      # command rather than ./gradlew. This step provisions that exact
-      # Gradle version and puts it on PATH -- gradle-version must be
-      # specified explicitly here precisely because there is no wrapper
-      # for setup-gradle to read a version from. 9.4.1 matches the
-      # minimum Gradle version AGP 9.2.x (see build.gradle) requires.
-      #
-      # If you'd rather use ./gradlew instead, generate and commit a
-      # real wrapper first (`gradle wrapper --gradle-version 9.4.1`
-      # from a machine with Gradle installed, then commit gradlew,
-      # gradlew.bat, and gradle/wrapper/*), and switch the two `gradle`
-      # calls below back to `./gradlew`.
-      - name: Set up Gradle 9.4.1
+      # No Gradle wrapper is committed to the upstream repo, so the build
+      # steps below call the system `gradle` command rather than ./gradlew.
+      # gradle-version is pinned to 9.3.1 to match the verified toolchain
+      # used with AGP 8.13.2 (see root build.gradle).
+      - name: Set up Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '9.4.1'
+          gradle-version: '9.3.1'
 
       - name: Decode keystore (if present)
         id: keystore
