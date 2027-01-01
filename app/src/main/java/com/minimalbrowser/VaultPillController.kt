@@ -219,6 +219,7 @@ class VaultPillController(
             }
             .setNegativeButton(R.string.vault_save_not_now, null)
             .show()
+            .styleDangerButtons(activity, neutral = true, negative = true)
     }
 
     private fun showSheet() {

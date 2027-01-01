@@ -243,7 +243,7 @@
         android:padding="@dimen/icon_button_padding"
         android:scaleType="centerInside"
         android:src="@drawable/ic_close_small"
-        android:tint="@color/icon_primary" />
+        android:tint="@color/danger" />
 </LinearLayout> 
 
     <com.google.android.material.progressindicator.LinearProgressIndicator

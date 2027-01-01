@@ -150,6 +150,7 @@ class BookmarksActivity : AppCompatActivity() {
         popup.menu.add(0, MENU_OPEN_NEW_TAB, 1, R.string.bookmarks_action_open_new_tab)
         popup.menu.add(0, MENU_COPY, 2, R.string.bookmarks_action_copy)
         popup.menu.add(0, MENU_DELETE, 3, R.string.bookmarks_action_delete)
+        colorMenuItemDanger(this, popup.menu, MENU_DELETE)
         popup.setOnMenuItemClickListener { item ->
             when (item.itemId) {
                 MENU_OPEN -> { openEntry(entry); true }
@@ -209,6 +210,7 @@ class BookmarksActivity : AppCompatActivity() {
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
+            .styleDangerButtons(this, positive = true, negative = true)
     }
 
     private inner class BookmarkAdapter(

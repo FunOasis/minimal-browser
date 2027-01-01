@@ -152,6 +152,7 @@ class HistoryActivity : AppCompatActivity() {
         popup.menu.add(0, MENU_OPEN_NEW_TAB, 1, R.string.history_action_open_new_tab)
         popup.menu.add(0, MENU_COPY, 2, R.string.history_action_copy)
         popup.menu.add(0, MENU_DELETE, 3, R.string.history_action_delete)
+        colorMenuItemDanger(this, popup.menu, MENU_DELETE)
         popup.setOnMenuItemClickListener { item ->
             when (item.itemId) {
                 MENU_OPEN -> { openEntry(entry); true }
@@ -209,6 +210,8 @@ class HistoryActivity : AppCompatActivity() {
         val popup = PopupMenu(this, anchor)
         popup.menu.add(0, CLEAR_ALL, 0, R.string.history_clear_all)
         popup.menu.add(0, CLEAR_OLDER, 1, R.string.history_clear_older_30d)
+        colorMenuItemDanger(this, popup.menu, CLEAR_ALL)
+        colorMenuItemDanger(this, popup.menu, CLEAR_OLDER)
         popup.setOnMenuItemClickListener { item ->
             when (item.itemId) {
                 CLEAR_ALL -> { confirmClearAll(); true }
@@ -229,6 +232,7 @@ class HistoryActivity : AppCompatActivity() {
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
+            .styleDangerButtons(this, positive = true, negative = true)
     }
 
     private fun confirmClearOlder(days: Int) {
@@ -248,6 +252,7 @@ class HistoryActivity : AppCompatActivity() {
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
+            .styleDangerButtons(this, positive = true, negative = true)
     }
 
     // ------------------------------------------------------------------

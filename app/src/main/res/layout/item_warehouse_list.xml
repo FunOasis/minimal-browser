@@ -48,5 +48,5 @@
         android:padding="6dp"
         android:scaleType="centerInside"
         android:src="@drawable/ic_close_small"
-        android:tint="@color/text_secondary" />
+        android:tint="@color/danger" />
 </LinearLayout>

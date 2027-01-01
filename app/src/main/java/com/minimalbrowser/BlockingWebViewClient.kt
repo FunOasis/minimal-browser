@@ -628,6 +628,7 @@ private fun collapseFailedResource(view: WebView, failedUrl: String) {
                 .setOnCancelListener { handler.cancel() }
                 .setCancelable(true)
                 .show()
+                .styleDangerButtons(activity)
         } catch (t: Throwable) {
             Log.w(TAG, "Could not show SSL dialog: " + t.message)
             handler.cancel()
@@ -737,6 +738,7 @@ private fun collapseFailedResource(view: WebView, failedUrl: String) {
                 .setOnCancelListener { handler.cancel() }
                 .setCancelable(true)
                 .show()
+                .styleDangerButtons(activity)
         } catch (t: Throwable) {
             Log.w(TAG, "Could not show HTTP auth dialog: " + t.message)
             handler.cancel()

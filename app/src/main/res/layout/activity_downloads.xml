@@ -50,7 +50,7 @@
             android:paddingStart="12dp"
             android:paddingEnd="12dp"
             android:text="@string/downloads_clear_completed"
-            android:textColor="@color/accent"
+            android:textColor="@color/danger"
             android:textSize="14sp"
             android:clickable="true"
             android:focusable="true"

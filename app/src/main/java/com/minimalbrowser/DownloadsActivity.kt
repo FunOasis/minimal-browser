@@ -131,6 +131,8 @@ class DownloadsActivity : AppCompatActivity() {
             }
         }
 
+        colorMenuItemDanger(this, menu.menu, MENU_CANCEL)
+        colorMenuItemDanger(this, menu.menu, MENU_DELETE)
         menu.setOnMenuItemClickListener { mi ->
             when (mi.itemId) {
                 MENU_PAUSE -> { repo.pause(item); refresh(); true }
@@ -208,6 +210,7 @@ class DownloadsActivity : AppCompatActivity() {
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
+            .styleDangerButtons(this, positive = true, negative = true)
     }
 
     // ----------------------------------------------------------------

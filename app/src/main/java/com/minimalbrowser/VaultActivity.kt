@@ -109,6 +109,7 @@ class VaultActivity : AppCompatActivity() {
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
+            .styleDangerButtons(this, positive = true, negative = true)
     }
 
     private fun confirmClearAll() {
@@ -121,6 +122,7 @@ class VaultActivity : AppCompatActivity() {
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
+            .styleDangerButtons(this, positive = true, negative = true)
     }
 
     /**
@@ -234,6 +236,7 @@ class VaultActivity : AppCompatActivity() {
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
+            .styleDangerButtons(this)
     }
 
     private fun normaliseHost(input: String): String {

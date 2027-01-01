@@ -9,15 +9,13 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.Editable
 import android.text.TextUtils
 import android.text.TextWatcher
-import android.text.SpannableString
-import android.text.Spanned
-import android.text.style.ForegroundColorSpan
 import android.view.ContextThemeWrapper
 import android.view.KeyEvent
 import android.view.MenuItem
@@ -523,6 +521,7 @@ class MainActivity : AppCompatActivity(), BrowserUiListener {
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
+            .styleDangerButtons(this)
     }
 
     private fun copyLinkToClipboard(url: String) {
@@ -781,6 +780,7 @@ class MainActivity : AppCompatActivity(), BrowserUiListener {
         val tabsItem = popup.menu.findItem(R.id.action_tabs)
         tabsItem?.title = getString(R.string.menu_tabs, tabManager.count())
 
+        var isRemoveBookmark = false
         val bmItem = popup.menu.findItem(R.id.action_bookmark_this_page)
         if (bmItem != null) {
             val currentUrl = tabManager.getActiveWebView()?.url
@@ -789,32 +789,39 @@ class MainActivity : AppCompatActivity(), BrowserUiListener {
                 bmItem.title = getString(R.string.menu_bookmark_this_page)
             } else if (bookmarks.contains(currentUrl)) {
                 bmItem.title = getString(R.string.menu_remove_bookmark)
+                isRemoveBookmark = true
             } else {
                 bmItem.title = getString(R.string.menu_bookmark_this_page)
             }
         }
 
-        colorMenuItemDanger(popup.menu, R.id.action_exit)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            popup.setForceShowIcon(true)
+        } else {
+            try {
+                val field = PopupMenu::class.java.getDeclaredField("mPopup")
+                field.isAccessible = true
+                val menuPopupHelper = field.get(popup)
+                menuPopupHelper?.javaClass
+                    ?.getDeclaredMethod("setForceShowIcon", Boolean::class.javaPrimitiveType)
+                    ?.invoke(menuPopupHelper, true)
+            } catch (_: Throwable) {}
+        }
+
+        val iconPrimary = getColor(R.color.icon_primary)
+        val iconDisabled = getColor(R.color.icon_disabled)
+        for (i in 0 until popup.menu.size()) {
+            val mi = popup.menu.getItem(i)
+            mi.icon?.mutate()?.setTint(if (mi.isEnabled) iconPrimary else iconDisabled)
+        }
+
+        if (isRemoveBookmark) {
+            colorMenuItemDanger(this, popup.menu, R.id.action_bookmark_this_page)
+        }
+        colorMenuItemDanger(this, popup.menu, R.id.action_exit)
 
         popup.setOnMenuItemClickListener { item -> handleMenu(item) }
         popup.show()
-    }
-
-    /**
-     * Recolour a menu item's title to the theme danger red. Preserves
-     * the original CharSequence so dynamic titles (like "Tabs (3)")
-     * still carry their content; only the colour is overridden.
-     */
-    private fun colorMenuItemDanger(menu: android.view.Menu, itemId: Int) {
-        menu.findItem(itemId)?.let { item ->
-            item.title = SpannableString(item.title).apply {
-                setSpan(
-                    ForegroundColorSpan(getColor(R.color.danger)),
-                    0, length,
-                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-                )
-            }
-        }
     }
 
     private fun handleMenu(item: MenuItem): Boolean = when (item.itemId) {
@@ -898,75 +905,157 @@ class MainActivity : AppCompatActivity(), BrowserUiListener {
         dialog.show()
     }
 
+    private data class SettingsEntry(
+        val label: String,
+        val iconRes: Int,
+        val isDanger: Boolean = false,
+        val action: () -> Unit
+    )
+
     private fun showSettingsDialog() {
         val host = currentHost()
         val isDesktop = host?.let { prefs.isDesktopHost(it) } ?: false
         val isBlocked = host?.let { prefs.isHostDisabled(it) } ?: false
         val jsEnabled = tabManager.isActiveJsEnabled()
 
-        val labels = ArrayList<String>(12)
-        val actions = ArrayList<() -> Unit>(12)
+        val entries = ArrayList<SettingsEntry>(12)
 
-        labels.add(
-            getString(R.string.menu_toggle_js) +
-                ": " + (if (jsEnabled) "On" else "Off")
+        entries.add(
+            SettingsEntry(
+                label = getString(R.string.menu_toggle_js) +
+                    ": " + (if (jsEnabled) "On" else "Off"),
+                iconRes = R.drawable.ic_code,
+                action = { toggleActiveJavaScript() }
+            )
         )
-        actions.add { toggleActiveJavaScript() }
 
         if (host != null) {
-            labels.add(
-                getString(R.string.menu_desktop_site) +
-                    ": " + (if (isDesktop) "On" else "Off")
+            entries.add(
+                SettingsEntry(
+                    label = getString(R.string.menu_desktop_site) +
+                        ": " + (if (isDesktop) "On" else "Off"),
+                    iconRes = R.drawable.ic_desktop,
+                    action = { toggleDesktopMode() }
+                )
             )
-            actions.add { toggleDesktopMode() }
 
-            labels.add(
-                if (isBlocked) getString(R.string.menu_enable_site_blocking)
-                else getString(R.string.menu_disable_site_blocking)
+            entries.add(
+                SettingsEntry(
+                    label = if (isBlocked) getString(R.string.menu_enable_site_blocking)
+                    else getString(R.string.menu_disable_site_blocking),
+                    iconRes = R.drawable.ic_shield,
+                    isDanger = !isBlocked,
+                    action = { toggleSiteBlocking() }
+                )
             )
-            actions.add { toggleSiteBlocking() }
         }
 
-        labels.add(getString(R.string.menu_custom_filters))
-        actions.add { showCustomFiltersDialog() }
+        entries.add(
+            SettingsEntry(
+                label = getString(R.string.menu_custom_filters),
+                iconRes = R.drawable.ic_filter_list,
+                action = { showCustomFiltersDialog() }
+            )
+        )
 
-        labels.add(getString(R.string.menu_freeze_settings))
-        actions.add { showFreezeSettingsDialog() }
+        entries.add(
+            SettingsEntry(
+                label = getString(R.string.menu_freeze_settings),
+                iconRes = R.drawable.ic_snowflake,
+                action = { showFreezeSettingsDialog() }
+            )
+        )
 
-        labels.add(getString(R.string.menu_add_shortcut))
-        actions.add { addCurrentPageShortcut() }
+        entries.add(
+            SettingsEntry(
+                label = getString(R.string.menu_add_shortcut),
+                iconRes = R.drawable.ic_add_home,
+                action = { addCurrentPageShortcut() }
+            )
+        )
 
-        labels.add(getString(R.string.menu_reset_site_overrides))
-        actions.add {
-            prefs.disabledHosts = emptySet()
-            prefs.desktopHosts = emptySet()
-            blocker.invalidateCache()
-            Toast.makeText(
-                this,
-                R.string.site_overrides_reset,
-                Toast.LENGTH_SHORT
-            ).show()
-            tabManager.getActiveWebView()?.let { wv ->
-                WebViewConfigurator.applyUserAgent(this, wv, false)
+        entries.add(
+            SettingsEntry(
+                label = getString(R.string.menu_reset_site_overrides),
+                iconRes = R.drawable.ic_reset,
+                isDanger = true,
+                action = {
+                    prefs.disabledHosts = emptySet()
+                    prefs.desktopHosts = emptySet()
+                    blocker.invalidateCache()
+                    Toast.makeText(
+                        this,
+                        R.string.site_overrides_reset,
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    tabManager.getActiveWebView()?.let { wv ->
+                        WebViewConfigurator.applyUserAgent(this, wv, false)
+                    }
+                }
+            )
+        )
+
+        entries.add(
+            SettingsEntry(
+                label = getString(R.string.menu_clear),
+                iconRes = R.drawable.ic_broom,
+                isDanger = true,
+                action = { clearCacheNow() }
+            )
+        )
+
+        entries.add(
+            SettingsEntry(
+                label = getString(R.string.menu_clear_webview_data),
+                iconRes = R.drawable.ic_delete,
+                isDanger = true,
+                action = { confirmClearWebViewData() }
+            )
+        )
+
+        entries.add(
+            SettingsEntry(
+                label = getString(R.string.menu_about),
+                iconRes = R.drawable.ic_info,
+                action = { showAboutDialog() }
+            )
+        )
+
+        val adapter = object : android.widget.ArrayAdapter<SettingsEntry>(
+            this, R.layout.item_settings_row, entries
+        ) {
+            override fun getView(
+                position: Int,
+                convertView: View?,
+                parent: ViewGroup
+            ): View {
+                val row = convertView ?: layoutInflater.inflate(
+                    R.layout.item_settings_row, parent, false
+                )
+                val entry = entries[position]
+                val icon = row.findViewById<android.widget.ImageView>(R.id.settingsIcon)
+                val label = row.findViewById<TextView>(R.id.settingsLabel)
+                val tint = getColor(
+                    if (entry.isDanger) R.color.danger else R.color.icon_primary
+                )
+                icon.setImageResource(entry.iconRes)
+                icon.setColorFilter(tint)
+                label.text = entry.label
+                label.setTextColor(
+                    getColor(if (entry.isDanger) R.color.danger else R.color.text_primary)
+                )
+                return row
             }
         }
-
-        labels.add(getString(R.string.menu_clear))
-        actions.add { clearCacheNow() }
-
-        labels.add(getString(R.string.menu_clear_webview_data))
-        actions.add { confirmClearWebViewData() }
-
-        labels.add(getString(R.string.menu_about))
-        actions.add { showAboutDialog() }
 
         MaterialAlertDialogBuilder(this)
             .setTitle(R.string.menu_settings)
-            .setItems(labels.toTypedArray()) { _, which ->
-                actions[which].invoke()
+            .setAdapter(adapter) { _, which ->
+                entries[which].action.invoke()
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
+            .styleDangerButtons(this)
     }
 
     private fun clearCacheNow() {
@@ -1187,6 +1276,7 @@ class MainActivity : AppCompatActivity(), BrowserUiListener {
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
+            .styleDangerButtons(this)
     }
 
     /**
@@ -1221,6 +1311,7 @@ class MainActivity : AppCompatActivity(), BrowserUiListener {
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
+            .styleDangerButtons(this, positive = true, negative = true)
     }
 
     private fun confirmClearWebViewData() {
@@ -1232,6 +1323,7 @@ class MainActivity : AppCompatActivity(), BrowserUiListener {
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
+            .styleDangerButtons(this, positive = true, negative = true)
     }
 
     private fun clearWebViewDataAndRestart() {
@@ -1490,6 +1582,7 @@ class MainActivity : AppCompatActivity(), BrowserUiListener {
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
+            .styleDangerButtons(this, neutral = true, negative = true)
     }
 
     private fun reloadCosmeticFilter(store: CosmeticStore) {
