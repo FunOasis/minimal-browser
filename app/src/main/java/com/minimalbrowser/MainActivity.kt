@@ -397,7 +397,7 @@ class MainActivity : AppCompatActivity(), BrowserUiListener {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
             tabManager.trimAllCaches()
             // freezeIdleTabs() can destroy WebViews here just as it does
             // from the periodic freezeTick and from onPause() -- both of

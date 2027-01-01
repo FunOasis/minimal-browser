@@ -96,33 +96,33 @@ def debugKeystoreFile = file("${rootDir}/debug.keystore")
 def hasDebugKeystore = debugKeystoreFile.exists()
 
 android {
-    namespace 'com.minimalbrowser'
-    compileSdk 36
+    namespace = 'com.minimalbrowser'
+    compileSdk = 36
 
     defaultConfig {
-        applicationId "com.minimalbrowser"
-        minSdk 26
-        targetSdk 36
-        versionCode computedVersionCode
-        versionName computedVersionName
+        applicationId = "com.minimalbrowser"
+        minSdk = 26
+        targetSdk = 36
+        versionCode = computedVersionCode
+        versionName = computedVersionName
     }
 
     // --- Signing configs --------------------------------------------------
     signingConfigs {
         if (hasDebugKeystore) {
             debugConfig {
-                storeFile debugKeystoreFile
-                storePassword "android"
-                keyAlias "androiddebugkey"
-                keyPassword "android"
+                storeFile = debugKeystoreFile
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
             }
         }
         if (hasReleaseKeystore) {
             release {
-                storeFile keystoreFile
-                storePassword envStorePassword
-                keyAlias envKeyAlias
-                keyPassword envKeyPassword
+                storeFile = keystoreFile
+                storePassword = envStorePassword
+                keyAlias = envKeyAlias
+                keyPassword = envKeyPassword
             }
         }
     }
@@ -130,10 +130,10 @@ android {
     buildTypes {
         release {
             if (hasReleaseKeystore) {
-                signingConfig signingConfigs.release
+                signingConfig = signingConfigs.release
             }
-            minifyEnabled true
-            shrinkResources true
+            minifyEnabled = true
+            shrinkResources = true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'),
                     'proguard-rules.pro'
         }
@@ -141,25 +141,25 @@ android {
             if (hasReleaseKeystore) {
                 // Deliberately sign debug with the release key when available,
                 // so debug and release installs replace each other cleanly.
-                signingConfig signingConfigs.release
+                signingConfig = signingConfigs.release
             } else if (hasDebugKeystore) {
-                signingConfig signingConfigs.debugConfig
+                signingConfig = signingConfigs.debugConfig
             }
-            debuggable true
+            debuggable = true
         }
     }
 
     compileOptions {
-        sourceCompatibility JavaVersion.VERSION_17
-        targetCompatibility JavaVersion.VERSION_17
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions {
         jvmTarget = '17'
     }
 
     buildFeatures {
-        viewBinding true
-        dataBinding false
+        viewBinding = true
+        dataBinding = false
     }
 
     testOptions {
@@ -167,8 +167,8 @@ android {
     }
 
     lint {
-        abortOnError false
-        checkReleaseBuilds false
+        abortOnError = false
+        checkReleaseBuilds = false
     }
 }
 
@@ -180,7 +180,6 @@ dependencies {
     implementation 'androidx.webkit:webkit:1.12.1'
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3'
     implementation 'androidx.work:work-runtime-ktx:2.9.1'
-    implementation 'androidx.security:security-crypto:1.1.0'
     implementation 'androidx.lifecycle:lifecycle-runtime-ktx:2.7.0'
 
     // Everything added in this patch (HostSetTest, DownloadFilenameTest,

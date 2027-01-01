@@ -66,7 +66,6 @@ object WebViewConfigurator {
         // --- Behaviour the user expects from a browser ------------------
         s.javaScriptEnabled    = javaScriptEnabled
         s.domStorageEnabled    = true
-        s.databaseEnabled      = true
         s.loadWithOverviewMode = true
         s.useWideViewPort      = true
         s.builtInZoomControls  = true
